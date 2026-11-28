@@ -790,10 +790,17 @@ function save(blob,name){const a=document.createElement('a');a.href=URL.createOb
 const toBlob=(c,type,q)=>new Promise(r=>c.toBlob(r,type,q));
 function toPixels(blob){return new Promise((res,rej)=>{
   const url=URL.createObjectURL(blob),img=new Image();
-  img.onload=()=>{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;
+  img.onload=()=>{try{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;
     const x=c.getContext('2d',{willReadFrequently:true});x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0);
-    res({px:x.getImageData(0,0,c.width,c.height).data,w:c.width,h:c.height,url});};
-  img.onerror=()=>rej(new Error('Could not read image'));img.src=url;});}
+    const px=x.getImageData(0,0,c.width,c.height).data,w=c.width,h=c.height;
+    const k=Math.min(1,260/Math.max(w,h)),t=document.createElement('canvas');t.width=Math.max(1,Math.round(w*k));t.height=Math.max(1,Math.round(h*k));
+    t.getContext('2d').drawImage(c,0,0,t.width,t.height);
+    c.width=c.height=0;img.src='';URL.revokeObjectURL(url);
+    res({px,w,h,thumb:t.toDataURL('image/jpeg',.8)});
+  }catch(e){URL.revokeObjectURL(url);rej(new Error('Image too large for this device'))}};
+  img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Could not read image'))};img.src=url;});}
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const MAXD=16384,MAXA=IOS?16777216:100000000;
 
 const near=(a,i,b,j,T)=>Math.abs(a[i]-b[j])<=T&&Math.abs(a[i+1]-b[j+1])<=T&&Math.abs(a[i+2]-b[j+2])<=T;
 function matchCount(a,b,dx,dy,step,T){
@@ -840,7 +847,8 @@ async function buildAtlas(items,T,q){
   await P.step(.92,'Building the atlas','');
   const W=Math.max(base.w,TS),cols=Math.floor(W/TS),rows=Math.ceil(tiles.length/cols);
   const ty0=Math.ceil(base.h/TS)*TS,H=ty0+rows*TS;
-  const out=new Uint8ClampedArray(W*H*4);for(let i=0;i<out.length;i+=4){out[i]=out[i+1]=out[i+2]=128;out[i+3]=255}
+  if(H>MAXD||W>MAXD||W*H>MAXA)throw new Error('Atlas would be '+W+'×'+H+', too large for this device. Use fewer or smaller images, or raise tolerance so fewer tiles change.');
+  const idata=new ImageData(W,H),out=idata.data;for(let i=0;i<out.length;i+=4){out[i]=out[i+1]=out[i+2]=128;out[i+3]=255}
   for(let y=0;y<base.h;y++)out.set(base.rgba.subarray(y*base.w*4,(y+1)*base.w*4),y*W*4);
   tiles.forEach((t,k)=>{
     const sx=(k%cols)*TS,sy=ty0+Math.floor(k/cols)*TS,it=t.it;
@@ -854,9 +862,13 @@ async function buildAtlas(items,T,q){
   layers.forEach(l=>{l.keep.forEach(k=>{if(k)flags[bit>>3]|=1<<(bit&7);bit++});meta.i.push({n:l.it.name,w:l.it.w,h:l.it.h,o:l.idx,dx:l.dx,dy:l.dy})});
   info.unshift({name:base.name,base:true});
   const c=document.createElement('canvas');c.width=W;c.height=H;
-  c.getContext('2d').putImageData(new ImageData(out,W,H),0,0);
+  c.getContext('2d').putImageData(idata,0,0);
+  const pk=Math.min(1,500/W),pv=document.createElement('canvas');pv.width=Math.round(W*pk);pv.height=Math.max(1,Math.round(H*pk));
+  pv.getContext('2d').drawImage(c,0,0,pv.width,pv.height);
   await P.step(.95,'Encoding JPEG','');
-  const jpg=new Uint8Array(await (await toBlob(c,'image/jpeg',q)).arrayBuffer());
+  const jb=await toBlob(c,'image/jpeg',q);c.width=c.height=0;
+  if(!jb)throw new Error('Could not encode the atlas (too large for this device).');
+  const jpg=new Uint8Array(await jb.arrayBuffer());
   const fz=pako.deflate(flags,{level:9});
   const json=new TextEncoder().encode(JSON.stringify(meta).replace(/[\u007f-\uffff]/g,ch=>'\\u'+('0000'+ch.charCodeAt(0).toString(16)).slice(-4)));
   const bytes=new Uint8Array(jpg.length+fz.length+json.length+12);
@@ -864,7 +876,7 @@ async function buildAtlas(items,T,q){
   const dv=new DataView(bytes.buffer),n=bytes.length;
   dv.setUint32(n-12,fz.length);dv.setUint32(n-8,json.length);
   [0x53,0x50,0x4B,0x42].forEach((v,k)=>bytes[n-4+k]=v);
-  return{bytes,info,canvas:c,baseName:base.name};
+  return{bytes,info,canvas:pv,baseName:base.name};
 }
 async function decodeContainer(buf){
   const n=buf.length;
@@ -877,12 +889,12 @@ async function decodeContainer(buf){
   const d=await toPixels(new Blob([buf.subarray(0,fS)],{type:'image/jpeg'}));
   return{px:d.px,w:d.w,flags,meta};
 }
-function restore(d){
+function restore(d,each){
   const m=d.meta,L=m.i,base=L.find(i=>i.b),bp=new Uint8ClampedArray(base.w*base.h*4);
   for(let y=0;y<base.h;y++)bp.set(d.px.subarray(y*d.w*4,y*d.w*4+base.w*4),y*base.w*4);
   const res=[],ts=m.ts;let bit=0,slot=0;
   for(const it of L){
-    if(it.b){res.push({n:it.n,w:it.w,h:it.h,o:it.o,px:bp});continue}
+    if(it.b){const r0={n:it.n,w:it.w,h:it.h,o:it.o,px:bp};if(each)each(r0);else res.push(r0);continue}
     const px=new Uint8ClampedArray(it.w*it.h*4),tw=Math.ceil(it.w/ts),th=Math.ceil(it.h/ts);
     for(let ty=0;ty<th;ty++)for(let tx=0;tx<tw;tx++){
       const keep=(d.flags[bit>>3]>>(bit&7))&1;bit++;
@@ -895,7 +907,7 @@ function restore(d){
         px[i]=src[j];px[i+1]=src[j+1];px[i+2]=src[j+2];px[i+3]=255;
       }
     }
-    res.push({n:it.n,w:it.w,h:it.h,o:it.o,px});
+    const r1={n:it.n,w:it.w,h:it.h,o:it.o,px};if(each)each(r1);else res.push(r1);
   }
   return res.sort((a,b)=>a.o-b.o);
 }
@@ -905,7 +917,7 @@ let items=[],atlas=null;
 async function addFiles(files){
   for(const f of files.filter(f=>f.type.startsWith('image/'))){
     try{const d=await toPixels(f);
-      items.push({name:f.name.replace(/\.[^.]+$/,''),url:d.url,w:d.w,h:d.h,size:f.size,rgba:d.px});
+      items.push({name:f.name.replace(/\.[^.]+$/,''),url:d.thumb,w:d.w,h:d.h,size:f.size,rgba:d.px});
     }catch(e){$('msgP').textContent='Could not read '+f.name;$('msgP').className='msg err'}
   }
   renderList();
@@ -930,16 +942,15 @@ $('btnPack').onclick=async()=>{
     if(!window.pako)throw new Error('Compression library failed to load. Check your connection.');
     atlas=await buildAtlas(items,+$('t').value,+$('q').value/100);
     await P.step(.97,'Verifying result','Unpacking to check accuracy');
-    const back=restore(await decodeContainer(atlas.bytes));
     let sum=0,cnt=0;
-    back.forEach(b=>{const o=items[b.o].rgba;for(let i=0;i<o.length;i+=4){sum+=Math.abs(o[i]-b.px[i])+Math.abs(o[i+1]-b.px[i+1])+Math.abs(o[i+2]-b.px[i+2]);cnt+=3}});
+    restore(await decodeContainer(atlas.bytes),b=>{const o=items[b.o].rgba;for(let i=0;i<o.length;i+=4){sum+=Math.abs(o[i]-b.px[i])+Math.abs(o[i+1]-b.px[i+1])+Math.abs(o[i+2]-b.px[i+2]);cnt+=3}});
     const orig=items.reduce((s,i)=>s+i.size,0),pct=Math.round((1-atlas.bytes.length/orig)*100);
     $('sizes').textContent=kb(orig)+' → '+kb(atlas.bytes.length)+(pct>0?' ('+pct+'% smaller)':' (not smaller: lower quality or raise tolerance)');
     $('stats').className='msg ok';
     $('stats').innerHTML='Average error after unpacking: '+(sum/cnt).toFixed(2)+' / 255 per channel<br><small>'+
       atlas.info.map(i=>esc(i.name)+': '+(i.base?'base image (stored in full)':i.pct+'% of tiles stored')).join('<br>')+'</small>';
     const pv=$('prev');pv.width=atlas.canvas.width;pv.height=atlas.canvas.height;pv.getContext('2d').drawImage(atlas.canvas,0,0);
-    pv.style.width=Math.min(pv.width,500)+'px';
+    pv.style.width=pv.width+'px';
     $('btnDl').textContent='Download '+atlasName();
     $('outP').hidden=false;m.textContent='';
     await P.finish('Done',atlasName());
@@ -952,7 +963,8 @@ $('btnDl').onclick=()=>save(new Blob([atlas.bytes],{type:'image/jpeg'}),atlasNam
 
 /* ---------- unpack UI ---------- */
 let outs=[];
-const outBlob=c=>$('fmt').value==='png'?toBlob(c,'image/png'):toBlob(c,'image/jpeg',0.95);
+const outBlob=async o=>{const c=document.createElement('canvas');c.width=o.w;c.height=o.h;c.getContext('2d').putImageData(new ImageData(o.px,o.w,o.h),0,0);
+  const b=await($('fmt').value==='png'?toBlob(c,'image/png'):toBlob(c,'image/jpeg',0.95));c.width=c.height=0;return b};
 const ext=()=>$('fmt').value==='png'?'.png':'.jpg';
 async function unpack(files){
   const f=files[0];if(!f)return;
@@ -967,12 +979,14 @@ async function unpack(files){
     let k=0;
     for(const r of res){
       await P.step(.6+.38*(k++/res.length),'Rendering previews',k+' of '+res.length);
-      const c=document.createElement('canvas');c.width=r.w;c.height=r.h;
-      c.getContext('2d').putImageData(new ImageData(r.px,r.w,r.h),0,0);
-      outs.push({c,n:r.n});
+      const full=document.createElement('canvas');full.width=r.w;full.height=r.h;
+      full.getContext('2d').putImageData(new ImageData(r.px,r.w,r.h),0,0);
+      const kk=Math.min(1,260/Math.max(r.w,r.h)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(r.w*kk));c.height=Math.max(1,Math.round(r.h*kk));
+      c.getContext('2d').drawImage(full,0,0,c.width,c.height);full.width=full.height=0;
+      const ob={px:r.px,w:r.w,h:r.h,n:r.n};outs.push(ob);
       const el=document.createElement('div');el.className='item';el.appendChild(c);
       const t=document.createElement('div');t.innerHTML=esc(r.n)+'<br>'+r.w+'×'+r.h;el.appendChild(t);
-      const b=document.createElement('button');b.textContent='Download';b.onclick=async()=>save(await outBlob(c),r.n+ext());el.appendChild(b);
+      const b=document.createElement('button');b.textContent='Download';b.onclick=async()=>save(await outBlob(ob),r.n+ext());el.appendChild(b);
       $('listU').appendChild(el);
     }
     m.className='msg ok';m.textContent='Recovered '+res.length+' images.';$('btnAll').hidden=false;
@@ -988,7 +1002,7 @@ $('btnAll').onclick=async()=>{
     for(let i=0;i<n;i++){
       const o=outs[i];
       await P.step(i/n,'Saving '+o.n+ext(),(i+1)+' of '+n);
-      save(await outBlob(o.c),o.n+ext());
+      save(await outBlob(o),o.n+ext());
       await new Promise(r=>setTimeout(r,350));
       P.set((i+1)/n,null,(i+1)+' of '+n+' saved');
     }
