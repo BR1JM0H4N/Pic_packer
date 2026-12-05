@@ -1,6 +1,6 @@
 {
   "name": "Pic Packer",
-  "version": "1.10",
+  "version": "1.20",
   "description": "Pic Packer",
   "scripts": {
     "sync": "cap sync android"
