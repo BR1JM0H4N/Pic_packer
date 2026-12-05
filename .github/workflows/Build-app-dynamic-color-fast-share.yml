@@ -1407,7 +1407,7 @@ jobs:
             HOOK="<script>window.onSharedFiles(function(files){try{$SHARE_HANDLER(files);}catch(e){console.error('Share handler failed:',e);}});</script>"
           fi
 
-          sed -i "s#</head>#<script src=\"share-intent-bridge.js\"></script>$HOOK</head>#" www/index.html
+          sed -i "s#</head>#<script src=\"share-intent-bridge.js\"></script>$HOOK</body>#" www/index.html
 
 
       # ============================================================
