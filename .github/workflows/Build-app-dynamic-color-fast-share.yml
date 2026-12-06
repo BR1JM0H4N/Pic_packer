@@ -13,6 +13,8 @@ env:
   SHARE_EXTENSIONS: ""             # optional allow-list, no dots: "mhtml mht zip" (empty = any)
   SHARE_OPEN_WITH: "true"          # also appear in "Open with" from file managers
   SHARE_HANDLER: "addFiles"     # your function that receives File[] (empty = don't auto-hook)
+  BUILD_TYPE: ${{ inputs.build_type || 'debug' }}   # default build type fallback
+  
 
 on:
   push:
