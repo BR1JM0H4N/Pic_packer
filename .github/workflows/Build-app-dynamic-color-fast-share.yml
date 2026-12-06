@@ -1518,7 +1518,7 @@ jobs:
       # BUILD DEBUG APK
       # ============================================================
       - name: Build debug APK
-        if: ${{ inputs.build_type == 'debug' }}
+        if: ${{ env.BUILD_TYPE == 'debug' }}
         working-directory: android
         run: |
           chmod +x gradlew
@@ -1529,7 +1529,7 @@ jobs:
       # BUILD RELEASE APK
       # ============================================================
       - name: Build release APK
-        if: ${{ inputs.build_type == 'release' }}
+        if: ${{ env.BUILD_TYPE == 'release' }}
         working-directory: android
         run: |
           chmod +x gradlew
@@ -1542,11 +1542,11 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-${{ inputs.build_type }}
+          name: app-${{ env.BUILD_TYPE }}
 
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/apk/release/app-release-unsigned.apk
 
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 3
