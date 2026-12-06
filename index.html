@@ -918,7 +918,7 @@ function restore(d,each){
 
 /* ---------- pack UI ---------- */
 let items=[],atlas=null;
-async function addFiles(files){
+windows.addFiles = async function (files){
   for(const f of files.filter(f=>f.type.startsWith('image/'))){
     try{const d=await toPixels(f);
       items.push({name:f.name.replace(/\.[^.]+$/,''),url:d.thumb,w:d.w,h:d.h,size:f.size,rgba:d.px});
